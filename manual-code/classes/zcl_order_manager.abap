@@ -24,6 +24,12 @@ CLASS zcl_order_manager DEFINITION
       RETURNING
         VALUE(rt_summary) TYPE tt_customer_summary.
 
+    METHODS create_order
+      IMPORTING
+        is_order TYPE zorder_01
+      RAISING
+        zcx_order_error.
+
   PROTECTED SECTION.
   PRIVATE SECTION.
 ENDCLASS.
@@ -69,6 +75,50 @@ CLASS zcl_order_manager IMPLEMENTATION.
                o~currency_code
       ORDER BY c~customer_id
       INTO CORRESPONDING FIELDS OF TABLE @rt_summary.
+  ENDMETHOD.
+
+  METHOD create_order.
+    " 1. Zorunlu alan kontrolü
+    IF is_order-order_id IS INITIAL OR is_order-customer_id IS INITIAL.
+      RAISE EXCEPTION TYPE zcx_order_error
+        EXPORTING
+          iv_text = 'Order ID and Customer ID are mandatory.'.
+    ENDIF.
+
+    " 2. Tutar kontrolü
+    IF is_order-total_amount <= 0.
+      RAISE EXCEPTION TYPE zcx_order_error
+        EXPORTING
+          iv_text = 'Order total amount must be greater than zero.'.
+    ENDIF.
+
+    " 3. Müşteri varlık ve aktiflik (status = 'A') kontrolü
+    SELECT SINGLE status
+      FROM zcustomer_01
+      WHERE customer_id = @is_order-customer_id
+      INTO @DATA(lv_cust_status).
+
+    IF sy-subrc <> 0.
+      RAISE EXCEPTION TYPE zcx_order_error
+        EXPORTING
+          iv_text = |Customer { is_order-customer_id } does not exist.|.
+    ENDIF.
+
+    IF lv_cust_status <> 'A'.
+      RAISE EXCEPTION TYPE zcx_order_error
+        EXPORTING
+          iv_text = |Cannot create order: Customer { is_order-customer_id } is inactive.|.
+    ENDIF.
+
+    " 4. Veritabanına kayıt ekleme
+    INSERT zorder_01 FROM @is_order.
+    IF sy-subrc <> 0.
+      RAISE EXCEPTION TYPE zcx_order_error
+        EXPORTING
+          iv_text = |Order { is_order-order_id } already exists.|.
+    ENDIF.
+
+    COMMIT WORK AND WAIT.
   ENDMETHOD.
 
 ENDCLASS.
